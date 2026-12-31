@@ -1,0 +1,34 @@
+.cofd-chase .window-content { display: flex; flex-direction: column; gap: 0.6rem; overflow-y: auto; }
+.cofd-chase button { width: auto; min-height: 2rem; }
+.cofd-chase button.cofd-chase-primary { font-weight: bold; outline: 1px solid currentColor; }
+.cofd-chase-headline { margin: 0; border: 0; font-size: 1.3rem; }
+.cofd-chase-tools, .cofd-chase-envs, .cofd-chase-fields { display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; align-items: center; }
+.cofd-chase-tools label, .cofd-chase-fields label { display: flex; align-items: center; gap: 0.35rem; }
+.cofd-chase-tools select { width: auto; max-width: 16rem; }
+.cofd-chase-fields input[type="number"] { width: 4rem; }
+.cofd-chase-fields { padding-top: 0.4rem; }
+.cofd-chase-check { display: inline-flex; align-items: center; gap: 0.2rem; }
+.cofd-chase-obstacle { border-block: 1px solid #8886; padding: 0.5rem 0; }
+.cofd-chase-obstacle h3 { margin: 0; }
+.cofd-chase-obstacle h3 small { font-weight: normal; opacity: 0.8; }
+.cofd-chase-obstacle p { margin: 0.3rem 0; }
+.cofd-chase-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
+.cofd-chase-side { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
+.cofd-chase-side > header { display: flex; align-items: center; justify-content: space-between; min-height: 2.2rem; }
+.cofd-chase-side h2 { margin: 0; border: 0; font-size: 1.1rem; }
+.cofd-chase-edge { font-weight: bold; }
+.cofd-chase-row { display: flex; align-items: flex-start; gap: 0.5rem; }
+.cofd-chase-row > img { width: 42px; height: 42px; object-fit: cover; object-position: top; border: 0; flex: none; }
+.cofd-chase-main { flex: 1; min-width: 0; }
+.cofd-chase-main > header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 0.5rem; }
+.cofd-chase-main > header strong { overflow-wrap: anywhere; }
+.cofd-chase-chip { flex: none; }
+.cofd-chase-chip.ahead::before { content: "▲ "; }
+.cofd-chase-chip.late::before { content: "▼ "; }
+.cofd-chase-bar { position: relative; height: 1.3rem; background: #222; border-radius: 3px; overflow: hidden; }
+.cofd-chase-bar span { position: absolute; inset: 0 auto 0 0; transition: width 0.4s; }
+.cofd-chase-bar span.prey { background: #2f6f8f; }
+.cofd-chase-bar span.pursuer { background: #9c3b2e; }
+.cofd-chase-bar b { position: relative; display: block; text-align: center; line-height: 1.3rem; color: #fff; }
+.cofd-chase-pool { display: block; margin: 0.2rem 0; }
+@media (prefers-reduced-motion: reduce) { .cofd-chase-bar span { transition: none; } }

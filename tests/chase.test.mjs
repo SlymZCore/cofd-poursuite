@@ -1,0 +1,195 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ENVS, OBSTACLES } from "../scripts/obstacles.mjs";
+import * as R from "../scripts/rules.mjs";
+
+/* ---------- Faux Foundry ---------- */
+let stored, answers = [], rolls = [], pools = [], messages = [], warnings = [], emitted = [];
+const actors = new Map(), gm = { id: "gm", isGM: true }, player = { id: "p", isGM: false };
+globalThis.foundry = {
+  utils: { escapeHTML: s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;"), deepClone: structuredClone, randomID: () => Math.random().toString(36).slice(2) },
+  applications: { api: { DialogV2: { wait: async ({ buttons }) => {
+    assert.ok(answers.length, "fenêtre inattendue");
+    const answer = answers.shift();
+    if (answer === null) return null;
+    const button = buttons.find(b => b.action === answer.action);
+    assert.ok(button, `bouton ${answer.action} absent`);
+    return button.callback(null, { form: answer.form ?? { elements: {} } }) ?? button.action;
+  } } } }
+};
+globalThis.ui = { notifications: { warn: m => { warnings.push(m); }, info: () => {} } };
+globalThis.game = {
+  user: gm, users: Object.assign(new Map([["gm", gm], ["p", player]]), { activeGM: gm }),
+  settings: { get: () => stored, set: async (_m, _k, value) => { stored = structuredClone(value); } },
+  socket: { emit: (_channel, data) => emitted.push(structuredClone(data)) }
+};
+globalThis.fromUuidSync = uuid => actors.get(uuid);
+globalThis.ChatMessage = { getSpeaker: () => ({}), create: async m => { messages.push(m.content); } };
+globalThis.COFD = { DiceRollerDialogue: { rollToChat: async ({ dicePool, tenAgain, rollReturn }) => {
+  pools.push([dicePool, tenAgain]);
+  const n = rolls.shift();
+  rollReturn.roll = { total: Math.max(0, n), exceptionalSuccess: n >= 5, dramaticFailure: n < 0 };
+  return { id: "m" };
+} } };
+const C = await import("../scripts/chase.mjs");
+
+function actor(uuid, { speed = 10, init = 5, size = 5, dice = 6, owner = null } = {}) {
+  const a = { uuid, name: uuid, img: "", type: "character", isOwner: true, hurt: [],
+    system: { derivedTraits: { speed: { final: speed }, initiativeMod: { final: init }, size: { final: size } }, willpower: { value: 2 } },
+    assembleDicePool: ({ diceBonus }) => ({ dicePool: dice + diceBonus }),
+    testUserPermission: user => user === owner, damage: async (n, type) => { a.hurt.push([n, type]); },
+    update: async data => { a.system.willpower.value = data["system.willpower.value"]; } };
+  actors.set(uuid, a);
+  return a;
+}
+const rollForm = ({ pool, guess = NaN, extra = 0, willpower = false }) => ({ action: "roll", form: {
+  querySelector: () => ({ value: pool }),
+  elements: { attr: { value: "dex" }, skill: { value: "athletics" }, extra: { valueAsNumber: extra }, willpower: { checked: willpower }, guess: { valueAsNumber: guess } }
+} });
+async function setup({ preys = [["A"]], pursuers = [["B"]], edge = "prey" } = {}) {
+  actors.clear(); answers = []; rolls = []; pools = []; messages = []; warnings = []; emitted = []; stored = R.newChase(); game.user = gm;
+  for (const [uuid, data] of [...preys, ...pursuers]) actor(uuid, data);
+  await C.addParticipants("prey", preys.map(([id]) => ({ actor: actors.get(id) })));
+  await C.addParticipants("pursuer", pursuers.map(([id]) => ({ actor: actors.get(id) })));
+  await C.mutate(s => { R.startChase(s); s.edge = edge; R.setObstacle(s, "urbain:0"); });
+}
+const get = uuid => stored.participants.find(p => p.uuid === uuid);
+const go = uuid => C.rollFor(get(uuid).id);
+const P = (side, stats = {}, extra = {}) => R.newParticipant({ id: side + Math.random(), side, stats: { speed: 10, init: 5, size: 5, ...stats }, ...extra });
+
+/* ---------- Règles ---------- */
+test("chaque obstacle est complet et ses réserves existent", () => {
+  assert.deepEqual(Object.keys(OBSTACLES), Object.keys(ENVS));
+  const names = new Set();
+  for (const [env, rows] of Object.entries(OBSTACLES)) for (const [name, text, list, mod, fail, damage = ""] of rows) {
+    assert.ok(text && fail && Number.isInteger(mod), `${env}/${name}`);
+    assert.ok(!names.has(name), `doublon ${name}`); names.add(name);
+    assert.match(damage, /^([cl][1-9])?$/);
+    const pools = list.split(" ");
+    assert.equal(new Set(pools).size, pools.length);
+    for (const pool of pools) assert.ok(R.parsePool(pool), `${name} : ${pool}`);
+  }
+  assert.equal(R.parsePool("dex+__proto__"), null);
+  assert.equal(R.parsePool("dex+athletics+<b>"), null);
+});
+
+test("cible : modificateurs du livre, un seul par catégorie", () => {
+  const t = (p, foes, options) => R.targetOf(p, foes, options).target;
+  assert.equal(t(P("prey"), [P("pursuer")]), 5);
+  assert.equal(t(P("prey"), [P("pursuer", { speed: 11 })]), 6);
+  assert.equal(t(P("prey"), [P("pursuer", { speed: 20 })]), 8);
+  assert.equal(t(P("prey"), [P("pursuer", { speed: 100 })]), 10);
+  assert.equal(t(P("prey", { init: 6 }), [P("pursuer")]), 4);
+  assert.equal(t(P("prey", { init: 10 }), [P("pursuer")]), 3);
+  assert.equal(t(P("prey", { init: 15 }), [P("pursuer")]), 2);
+  assert.equal(t(P("prey", { size: 4 }), [P("pursuer")]), 4);
+  assert.equal(t(P("prey"), [P("pursuer", {}, { tireless: true })], { danger: 2 }), 9);
+  assert.equal(t(P("prey", {}, { territory: -3 }), [P("pursuer")], { headStart: 2 }), 2);
+  assert.equal(t(P("pursuer"), [P("prey")], { headStart: 2 }), 7);
+  assert.equal(t(P("prey", { init: 15, size: 3 }, { territory: -3 }), [P("pursuer")]), 1);
+  assert.equal(t(P("prey", {}, { speed: 60 }), [P("pursuer", { speed: 20 })]), 5);
+});
+
+test("le générateur respecte les décors et ne répète rien avant d'avoir tout sorti", () => {
+  const state = { ...R.newChase(), envs: ["nature"] }, seen = new Set();
+  for (let i = 0; i < OBSTACLES.nature.length; i++) seen.add(R.drawObstacle(state).key);
+  assert.equal(seen.size, OBSTACLES.nature.length);
+  assert.ok([...seen].every(key => key.startsWith("nature:")));
+  assert.ok(R.drawObstacle(state));
+  assert.equal(R.drawObstacle({ ...state, envs: [] }), null);
+});
+
+/* ---------- Déroulement ---------- */
+test("le camp avec l'Avantage lance d'abord et impose sa réserve ; s'en écarter coûte de plus en plus", async () => {
+  await setup();
+  await go("B");
+  assert.equal(pools.length, 0);
+  answers = [rollForm({ pool: "wit+streetwise" })]; rolls = [2];
+  await go("A");
+  assert.equal(stored.imposed, "wit+streetwise");
+  assert.equal(get("A").successes, 2);
+  answers = [rollForm({ pool: "str+athletics" })]; rolls = [1];
+  await go("B");
+  assert.deepEqual(pools, [[6, true], [5, false]]);
+  assert.equal(R.leadOf(stored, get("A")), 1);
+  assert.equal(R.leadOf(stored, get("B")), -1);
+  await C.mutate(s => { R.nextTurn(s); });
+  assert.equal(R.deviation(stored, get("B"), "str+brawl").penalty, -2);
+});
+
+test("échec : perdre 1 succès, ou subir la conséquence et ses dégâts", async () => {
+  await setup();
+  await C.mutate(s => { s.participants[0].successes = 2; });
+  answers = [rollForm({ pool: "str+athletics" }), { action: "lose" }]; rolls = [0];
+  await go("A");
+  assert.equal(get("A").successes, 1);
+  answers = [rollForm({ pool: "str+athletics" }), { action: "suffer" }]; rolls = [-1];
+  await go("B");
+  assert.deepEqual(actors.get("B").hurt, [[1, "lethal"]]);
+  assert.match(messages.at(-1), /échec critique/);
+});
+
+test("proie : atteindre sa cible met fin à la poursuite avant le jet adverse ; Volonté dépensée", async () => {
+  await setup();
+  answers = [rollForm({ pool: "str+athletics", willpower: true }), null]; rolls = [5];
+  await go("A");
+  assert.equal(get("A").status, "escaped");
+  assert.equal(stored.over, true);
+  assert.equal(actors.get("A").system.willpower.value, 1);
+  assert.equal(pools[0][0], 9);
+  await go("B");
+  assert.equal(pools.length, 1);
+});
+
+test("poursuivant : la proie la plus en retard est rattrapée, l'autre continue", async () => {
+  await setup({ preys: [["A"], ["A2"]], pursuers: [["B"], ["B2"]], edge: "pursuer" });
+  await C.mutate(s => { s.participants.find(p => p.uuid === "A").successes = 3; s.participants.find(p => p.uuid === "B").successes = 4; });
+  answers = [rollForm({ pool: "str+athletics" })]; rolls = [1];
+  await go("B");
+  assert.equal(get("A2").status, "caught");
+  assert.equal(get("A").status, "run");
+  assert.equal(stored.over, false);
+});
+
+test("succès exceptionnel : freine l'adversaire choisi", async () => {
+  await setup({ pursuers: [["B"], ["B2"]] });
+  await C.mutate(s => { s.danger = 3; s.participants.find(p => p.uuid === "B2").successes = 2; });
+  answers = [rollForm({ pool: "str+athletics" }), { action: "lose", form: { elements: { target: { value: get("B2").id } } } }]; rolls = [5];
+  await go("A");
+  assert.equal(get("B2").successes, 1);
+  assert.equal(get("A").status, "run");
+});
+
+test("Saisir l'Avantage : le pari juste d'un seul camp le fait changer de mains", async () => {
+  await setup();
+  answers = [rollForm({ pool: "str+athletics", guess: 3 }), rollForm({ pool: "str+athletics", guess: 1 })]; rolls = [2, 1];
+  await go("A"); await go("B");
+  await C.mutate(s => { R.nextTurn(s); });
+  assert.equal(stored.edge, "pursuer");
+  assert.ok(stored.participants.every(p => !p.rolled));
+});
+
+test("joueur : le jet passe par le MJ, qui refuse les acteurs d'autrui, les réserves inventées et les tours passés", async () => {
+  await setup();
+  actors.get("A").testUserPermission = user => user === player;
+  game.user = player;
+  answers = [rollForm({ pool: "str+athletics" })]; rolls = [2];
+  await go("A");
+  assert.equal(get("A").successes, 0);
+  game.user = gm;
+  const [data] = emitted;
+  await C.onSocket({ ...data, id: get("B").id }, "p");
+  await C.onSocket({ ...data, result: { ...data.result, pool: "<img>" } }, "p");
+  await C.onSocket({ ...data, turn: 9 }, "p");
+  assert.ok(stored.participants.every(p => !p.rolled));
+  await C.onSocket(data, "p");
+  await C.onSocket(data, "p");
+  assert.equal(get("A").successes, 2);
+});
+
+test("tous les types d'acteurs du système ont une réserve", () => {
+  const traits = [];
+  const make = type => ({ type, getTraitValue: () => 5, assembleDicePool: o => { traits.push(o.traits); return { dicePool: 4 + o.diceBonus }; } });
+  for (const type of ["character", "simple_antagonist", "ephemeral", "brief_nightmare"]) assert.ok(C.dicePoolOf(make(type), "dex+athletics", 1) > 0);
+  assert.deepEqual(traits, [["attributes_physical.dexterity", "skills_physical.athletics"], ["attributes_physical.dexterity"], ["eph_physical.power", "eph_social.finesse"]]);
+});
