@@ -15,7 +15,7 @@ https://github.com/SlymZCore/cofd-poursuite/releases/latest/download/module.json
 1. Outils de tokens → **Poursuite** (icône du coureur).
 2. Dans **Proies** et **Poursuivants**, **Choisir des personnages** ouvre la liste des acteurs du monde, avec une recherche. Vous pouvez aussi y glisser un acteur. Avec **PNJ Express**, **PNJ rapide** crée d’un à six PNJ et les ajoute.
 3. Réglez l’avance de départ, le danger du lieu et, pour chacun, la connaissance du terrain. Pour un véhicule, saisissez sa Vitesse.
-4. **Lancer la poursuite** ouvre la fenêtre chez les joueurs et tire un premier obstacle.
+4. **Lancer la poursuite** tire un premier obstacle. Quand vient le tour d’un personnage, la poursuite et son jet s’ouvrent chez son joueur, et seulement chez lui. Les autres peuvent suivre la course avec l’outil **Poursuite**. Le MJ lance pour les PNJ et les joueurs absents.
 
 Chacun doit réunir un nombre de succès : 5, modifié par la Vitesse, l’Initiative, la Taille, le terrain, le danger et l’avance. Passez la souris sur une barre pour voir le détail. L’avance et le retard comparent ce qu’il reste à faire à chaque camp.
 

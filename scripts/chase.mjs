@@ -122,43 +122,66 @@ const busy = new Set();
 export async function rollFor(id) {
   if (busy.has(id)) return;
   busy.add(id);
-  try {
-    const state = readState(), p = state.participants.find(q => q.id === id), actor = p && actorOf(p);
-    if (!actor?.isOwner || !canRoll(state, p)) return;
-    if (!game.user.isGM && !game.users.activeGM) return ui.notifications.warn("Un MJ doit être connecté pour enregistrer le jet.");
-    const choice = await askRoll(state, p, actor);
-    if (!choice?.pool) return;
+  try { while (await attemptRoll(id) === "again"); }
+  finally { busy.delete(id); }
+}
 
-    // L'état a pu changer pendant que la fenêtre était ouverte.
-    const now = readState(), me = now.participants.find(q => q.id === id);
-    if (now.turn !== state.turn || now.edge !== state.edge || now.imposed !== state.imposed || now.obstacle?.key !== state.obstacle?.key || !canRoll(now, me))
-      return ui.notifications.warn("La poursuite a changé entre-temps : relancez le jet.");
-    if (choice.willpower) {
-      const will = Number(actor.system.willpower?.value) || 0;
-      if (will < 1) return ui.notifications.warn(`${p.name} n’a plus de Volonté.`);
-      await actor.update({ "system.willpower.value": will - 1 });
-    }
-    const { penalty, tenAgain } = setsPool(now, me) ? { penalty: 0, tenAgain: true } : deviation(now, me, choice.pool);
-    const bonus = (now.obstacle?.mod ?? 0) + penalty + choice.extra + (choice.willpower ? 3 : 0);
-    const rolled = await throwDice(actor, dicePoolOf(actor, choice.pool, bonus),
-      `Poursuite${now.obstacle ? ` — ${esc(now.obstacle.name)}` : ""} : ${parsePool(choice.pool).label}`, tenAgain);
+/** Rend "again" si la poursuite a changé pendant le choix et que ce participant peut toujours lancer. */
+async function attemptRoll(id) {
+  const state = readState(), p = state.participants.find(q => q.id === id), actor = p && actorOf(p);
+  if (!actor?.isOwner || !canRoll(state, p)) return;
+  if (!game.user.isGM && !game.users.activeGM) return ui.notifications.warn("Un MJ doit être connecté pour enregistrer le jet.");
+  const choice = await askRoll(state, p, actor);
+  if (!choice?.pool) return;
 
-    const result = { ...rolled, pool: choice.pool, guess: choice.guess, effect: "lose", setback: null };
-    const foes = running(now, other(me.side));
-    if (!rolled.successes) {
-      const picked = await wait(`Échec — ${p.name}`, consequence(now.obstacle), effectButtons(me));
-      if (picked) result.effect = picked.effect;
-    } else if (rolled.exceptional && foes.length) {
-      const target = foes.length > 1
-        ? `<div class="form-group"><label>Adversaire freiné</label><select name="target">${options(foes.map(q => [q.id, esc(q.name)]))}</select></div>` : `<p>${esc(foes[0].name)} est freiné.</p>`;
-      result.setback = await wait(`Succès exceptionnel — ${p.name}`, target + consequence(now.obstacle), effectButtons(foes.length > 1 ? null : foes[0], now.obstacle,
-        button => ({ id: button.form.elements.target?.value ?? foes[0].id }))) || null;
-    }
-    if (game.user.isGM) await applyResult(id, now.turn, result);
-    else game.socket.emit(`module.${MODULE_ID}`, { type: "roll", id, turn: now.turn, result });
-  } finally {
-    busy.delete(id);
+  // L'état a pu changer pendant que la fenêtre était ouverte.
+  const now = readState(), me = now.participants.find(q => q.id === id);
+  if (now.turn !== state.turn || now.edge !== state.edge || now.obstacle?.key !== state.obstacle?.key || !canRoll(now, me)
+    // Un équipier qui fixe la réserve du tour ne change rien pour le camp qui a l'Avantage.
+    || (now.imposed !== state.imposed && me.side !== now.edge)) {
+    ui.notifications.warn("La poursuite a changé entre-temps.");
+    return canRoll(now, me) ? "again" : undefined;
   }
+  if (choice.willpower) {
+    const will = Number(actor.system.willpower?.value) || 0;
+    if (will < 1) return ui.notifications.warn(`${p.name} n’a plus de Volonté.`);
+    await actor.update({ "system.willpower.value": will - 1 });
+  }
+  const { penalty, tenAgain } = setsPool(now, me) ? { penalty: 0, tenAgain: true } : deviation(now, me, choice.pool);
+  const bonus = (now.obstacle?.mod ?? 0) + penalty + choice.extra + (choice.willpower ? 3 : 0);
+  const rolled = await throwDice(actor, dicePoolOf(actor, choice.pool, bonus),
+    `Poursuite${now.obstacle ? ` — ${esc(now.obstacle.name)}` : ""} : ${parsePool(choice.pool).label}`, tenAgain);
+
+  const result = { ...rolled, pool: choice.pool, guess: choice.guess, effect: "lose", setback: null };
+  const foes = running(now, other(me.side));
+  if (!rolled.successes) {
+    const picked = await wait(`Échec — ${p.name}`, consequence(now.obstacle), effectButtons(me));
+    if (picked) result.effect = picked.effect;
+  } else if (rolled.exceptional && foes.length) {
+    const target = foes.length > 1
+      ? `<div class="form-group"><label>Adversaire freiné</label><select name="target">${options(foes.map(q => [q.id, esc(q.name)]))}</select></div>` : `<p>${esc(foes[0].name)} est freiné.</p>`;
+    result.setback = await wait(`Succès exceptionnel — ${p.name}`, target + consequence(now.obstacle), effectButtons(foes.length > 1 ? null : foes[0], now.obstacle,
+      button => ({ id: button.form.elements.target?.value ?? foes[0].id }))) || null;
+  }
+  if (game.user.isGM) await applyResult(id, now.turn, result);
+  else game.socket.emit(`module.${MODULE_ID}`, { type: "roll", id, turn: now.turn, result });
+}
+
+/** Le joueur connecté dont c'est le personnage, sinon un autre propriétaire connecté. */
+function playerOf(actor) {
+  const players = game.users.filter(u => u.active && !u.isGM);
+  return players.find(u => u.character?.uuid === actor.uuid) ?? players.find(u => actor.testUserPermission(u, "OWNER"));
+}
+
+let prompted = new Set();
+/** Participants de ce joueur dont le tour d'agir vient de commencer. Chacun n'est signalé qu'une fois par tour. */
+export function newTurns(state = readState()) {
+  const ready = state.participants.filter(p => canRoll(state, p)), seen = prompted;
+  prompted = new Set(ready.map(p => `${state.turn}:${p.id}`));
+  return ready.filter(p => {
+    const actor = actorOf(p);
+    return !seen.has(`${state.turn}:${p.id}`) && actor && playerOf(actor) === game.user;
+  }).map(p => p.id);
 }
 
 export async function onSocket({ type, id, turn, result } = {}, senderId) {

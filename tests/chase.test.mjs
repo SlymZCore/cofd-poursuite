@@ -231,3 +231,50 @@ test("PNJ rapide : options transmises, et les fiches créées courent même si l
   assert.ok(["thug", "cop"].includes(asked[0].archetype));
   assert.equal(asked[0].name, "");
 });
+
+test("tour d'agir : seul le joueur concerné est prévenu, une fois, et au bon moment", async () => {
+  const lou = { id: "lou", isGM: false, active: true }, val = { id: "val", isGM: false, active: true }, eve = { id: "eve", isGM: false, active: true }, absent = { id: "abs", isGM: false, active: false };
+  await setup({ preys: [["A", { owner: lou }], ["C", { owner: val }]], pursuers: [["B", { owner: val }], ["D", { owner: absent }]] });
+  const users = game.users;
+  game.users = Object.assign([gm, lou, val, eve, absent], { activeGM: gm });
+  // Chaque joueur a son propre Foundry : on relit le module pour chacun.
+  const seenBy = async user => { const fresh = await import(`../scripts/chase.mjs?${user.id}`); return () => { game.user = user; const ids = fresh.newTurns().map(id => stored.participants.find(p => p.id === id).uuid); game.user = gm; return ids; }; };
+  const [asLou, asVal, asEve, asGm] = await Promise.all([lou, val, eve, gm].map(seenBy));
+  assert.deepEqual([asLou(), asVal(), asEve(), asGm()], [["A"], ["C"], [], []]);
+  assert.deepEqual([asLou(), asVal()], [[], []]); // pas deux fois
+  await C.mutate(s => { s.participants[0].rolled = true; });
+  assert.deepEqual([asLou(), asVal()], [[], []]); // C doit encore lancer avant les poursuivants
+  await C.mutate(s => { s.participants[1].rolled = true; });
+  assert.deepEqual([asLou(), asVal()], [[], ["B"]]);
+  await C.mutate(s => R.nextTurn(s));
+  assert.deepEqual([asLou(), asVal()], [["A"], ["C"]]);
+  // Le joueur dont c'est le personnage attitré passe avant un autre propriétaire.
+  eve.character = { uuid: "A" };
+  await C.mutate(s => R.nextTurn(s));
+  assert.deepEqual([asLou(), asEve()], [[], ["A"]]);
+  game.users = users;
+});
+
+test("deux équipiers lancent en même temps : le second garde son jet ; un nouvel obstacle rouvre la fenêtre", async () => {
+  await setup({ preys: [["A"], ["C"]] });
+  const { wait } = foundry.applications.api.DialogV2;
+  let opened = 0;
+  foundry.applications.api.DialogV2.wait = async o => {
+    const answer = await wait(o);
+    if (++opened === 1) await C.mutate(s => { s.participants[0].rolled = true; s.imposed = "str+athletics"; });
+    return answer;
+  };
+  rolls = [1]; answers = [rollForm({ pool: "dex+athletics" })];
+  await go("C");
+  assert.deepEqual([get("C").rolled, warnings.length, pools[0][0]], [true, 0, 6 + (stored.obstacle.mod ?? 0)]);
+  opened = 0;
+  foundry.applications.api.DialogV2.wait = async o => {
+    const answer = await wait(o);
+    if (++opened === 1) await C.mutate(s => R.setObstacle(s, "urbain:1"));
+    return answer;
+  };
+  rolls = [1]; answers = [rollForm({ pool: "dex+athletics" }), rollForm({ pool: "dex+athletics" })];
+  await go("B");
+  foundry.applications.api.DialogV2.wait = wait;
+  assert.deepEqual([opened, get("B").rolled, warnings.length], [2, true, 1]);
+});
