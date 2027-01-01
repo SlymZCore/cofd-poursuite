@@ -33,6 +33,13 @@ Hooks.once("ready", () => {
   promptTurns();
 });
 
+// Une forme, un État ou un Atout qui change en pleine course change la Vitesse et les bonus affichés.
+const onSheet = document => {
+  const actor = document.documentName === "Actor" ? document : document.parent;
+  if (readState().participants.some(p => p.uuid === actor?.uuid)) refreshTracker();
+};
+for (const hook of ["updateActor", "createItem", "updateItem", "deleteItem"]) Hooks.on(hook, onSheet);
+
 Hooks.on("getSceneControlButtons", controls => {
   const tools = controls.tokens?.tools;
   if (!tools) return;

@@ -37,4 +37,10 @@
 .cofd-chase-pick span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .cofd-chase-pick small { opacity: 0.75; }
 .cofd-chase-pool { display: block; margin: 0.2rem 0; }
+.cofd-chase-effects { display: block; margin-top: 0.15rem; opacity: 0.85; overflow-wrap: anywhere; }
+.cofd-chase-powers { max-height: 16rem; overflow-y: auto; }
+.cofd-chase-power { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.6rem; margin: 0.25rem 0; }
+.cofd-chase-power label { flex: 1 1 16rem; }
+.cofd-chase-power select { flex: 0 1 auto; width: auto; max-width: 12rem; }
+.cofd-chase-parts { min-height: 1.2em; margin: 0.2rem 0; }
 @media (prefers-reduced-motion: reduce) { .cofd-chase-bar span { transition: none; } }

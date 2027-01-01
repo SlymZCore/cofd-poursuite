@@ -4,7 +4,7 @@ import { ENVS, OBSTACLES } from "../scripts/obstacles.mjs";
 import * as R from "../scripts/rules.mjs";
 
 /* ---------- Faux Foundry ---------- */
-let stored, answers = [], rolls = [], pools = [], messages = [], warnings = [], emitted = [];
+let stored, thrown = [], answers = [], rolls = [], pools = [], messages = [], warnings = [], emitted = [];
 const actors = new Map(), gm = { id: "gm", isGM: true }, player = { id: "p", isGM: false };
 globalThis.foundry = {
   utils: { escapeHTML: s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;"), deepClone: structuredClone, randomID: () => Math.random().toString(36).slice(2) },
@@ -17,6 +17,7 @@ globalThis.foundry = {
     return button.callback(null, { form: answer.form ?? { elements: {} } }) ?? button.action;
   } } } }
 };
+Math.clamp ??= (n, min, max) => Math.min(Math.max(n, min), max);
 globalThis.ui = { notifications: { warn: m => { warnings.push(m); }, info: () => {} } };
 globalThis.game = {
   user: gm, users: Object.assign(new Map([["gm", gm], ["p", player]]), { activeGM: gm }),
@@ -25,10 +26,11 @@ globalThis.game = {
 };
 globalThis.fromUuidSync = uuid => actors.get(uuid);
 globalThis.ChatMessage = { getSpeaker: () => ({}), create: async m => { messages.push(m.content); } };
-globalThis.COFD = { DiceRollerDialogue: { rollToChat: async ({ dicePool, tenAgain, rollReturn }) => {
+globalThis.COFD = { DiceRollerDialogue: { rollToChat: async ({ dicePool, tenAgain, roteAction, exceptionalTarget = 5, rollReturn }) => {
   pools.push([dicePool, tenAgain]);
+  thrown.push({ dicePool, roteAction, exceptionalTarget });
   const n = rolls.shift();
-  rollReturn.roll = { total: Math.max(0, n), exceptionalSuccess: n >= 5, dramaticFailure: n < 0 };
+  rollReturn.roll = { total: Math.max(0, n), exceptionalSuccess: n >= exceptionalTarget, dramaticFailure: n < 0 };
   return { id: "m" };
 } } };
 const C = await import("../scripts/chase.mjs");
@@ -42,12 +44,13 @@ function actor(uuid, { speed = 10, init = 5, size = 5, dice = 6, owner = null } 
   actors.set(uuid, a);
   return a;
 }
-const rollForm = ({ pool, guess = NaN, extra = 0, willpower = false }) => ({ action: "roll", form: {
-  querySelector: () => ({ value: pool }),
-  elements: { attr: { value: "dex" }, skill: { value: "athletics" }, extra: { valueAsNumber: extra }, willpower: { checked: willpower }, guess: { valueAsNumber: guess } }
+const rollForm = ({ pool, guess = NaN, extra = 0, willpower = false, powers = [], help }) => ({ action: "roll", form: {
+  querySelector: () => ({ value: pool }), querySelectorAll: () => powers.map(([key]) => ({ value: key })),
+  elements: { attr: { value: "dex" }, skill: { value: "athletics" }, extra: { valueAsNumber: extra }, willpower: { value: willpower ? "dice" : "" }, guess: { valueAsNumber: guess },
+    ...(help ? { help: { value: help } } : {}), ...Object.fromEntries(powers.map(([key, target]) => [`target-${key}`, { value: target }])) }
 } });
 async function setup({ preys = [["A"]], pursuers = [["B"]], edge = "prey" } = {}) {
-  actors.clear(); answers = []; rolls = []; pools = []; messages = []; warnings = []; emitted = []; stored = R.newChase(); game.user = gm;
+  actors.clear(); answers = []; rolls = []; pools = []; thrown = []; messages = []; warnings = []; emitted = []; stored = R.newChase(); game.user = gm;
   for (const [uuid, data] of [...preys, ...pursuers]) actor(uuid, data);
   await C.addParticipants("prey", preys.map(([id]) => ({ actor: actors.get(id) })));
   await C.addParticipants("pursuer", pursuers.map(([id]) => ({ actor: actors.get(id) })));
@@ -277,4 +280,204 @@ test("deux équipiers lancent en même temps : le second garde son jet ; un nouv
   await go("B");
   foundry.applications.api.DialogV2.wait = wait;
   assert.deepEqual([opened, get("B").rolled, warnings.length], [2, true, 1]);
+});
+
+/* ---------- Atouts et pouvoirs ---------- */
+const W = await import("../scripts/powers.mjs");
+const item = (type, name, system = {}, key) => ({ type, name, system, flags: key ? { "cofd-wtf-fr-compendia": { key } } : {} });
+const merit = (name, rating, key) => item("merit", name, { rating }, key);
+/** Donne des objets et des valeurs de fiche à un acteur ; les Traits lus dans ses réserves valent 2 chacun. */
+function equip(uuid, { items = [], ...system }) {
+  const a = actors.get(uuid);
+  a.items = items;
+  Object.assign(a.system, system);
+  const assemble = a.assembleDicePool;
+  a.assembleDicePool = o => { a.asked = o.traits; return assemble(o); };
+  a.update = async data => { for (const [path, value] of Object.entries(data)) { const [, key] = path.split("."); a.system[key].value = value; } };
+}
+const val = value => ({ value, final: value });
+const glory = n => ({ glory: val(n), cunning: val(n), purity: val(n), wisdom: val(n), honor: val(n) });
+
+test("Atouts : reconnus par clé, nom français ou anglais ; rien pour qui ne les a pas", async () => {
+  await setup();
+  assert.deepEqual(C.readState().participants.map(p => p.traits), [[], []]);
+  equip("A", { items: [merit("Autre nom", 2, "cofd-merit-parkour"), merit("Fleet of Foot", 3), merit("Implacable", 1), merit("Parkour", 4, "autre-cle")] });
+  const [a, b] = C.readState().participants;
+  assert.deepEqual(a.traits.map(t => t.key), ["fleet", "parkour", "relentless"]);
+  assert.equal(R.speedOf(a), 13);
+  assert.equal(a.target, 3);  // 5 − Parkour 2
+  assert.equal(b.target, 8);  // 5 + 1 (Vitesse 13 contre 10) + 2 (Implacable)
+  const state = C.readState();
+  const bonus = pool => R.poolBonus(state, state.participants[1], pool).parts;
+  assert.deepEqual(bonus(state.imposed).find(([label]) => label.startsWith("Fleet")), ["Fleet of Foot •••", -3]);
+  // Un véhicule fait taire les Atouts de course à pied, pas Implacable.
+  stored.participants[0].vehicle = "sport";
+  const [car] = C.readState().participants;
+  assert.deepEqual([R.speedOf(car), car.target], [140, 5]);
+});
+
+test("Vitesse déjà comptée par la fiche : jamais ajoutée deux fois", async () => {
+  await setup();
+  const on = trait => ({ rating: 2, effectsActive: true, effects: [{ name: trait, value: 2 }] });
+  equip("A", { items: [item("merit", "Vif à la course", on("derivedTraits.speed")), item("discipline_power", "Puissance", on("attributes_physical.strength"))], disciplines_common: { vigor: val(2), celerity: val(0) } });
+  equip("B", { disciplines_common: { vigor: val(2) } });
+  const [a, b] = C.readState().participants;
+  assert.deepEqual([R.speedOf(a), a.traits.map(t => t.key)], [10, ["fleet"]]);
+  assert.deepEqual([R.speedOf(b), b.traits.map(t => t.key)], [12, ["vigor"]]);
+  await C.mutate(s => { s.participants[1].speed = 4; });
+  assert.equal(R.speedOf(get("B")), 4);  // la valeur du MJ l'emporte
+});
+
+test("Parkour ignore les malus d'obstacle en Athlétisme ; Lévrier : exceptionnel à trois succès", async () => {
+  await setup({ edge: "pursuer" });
+  equip("A", { items: [merit("Parkour", 1), merit("Lévrier", 1)] });
+  await C.mutate(s => { s.obstacle.mod = -2; s.participants[0].successes = 0; s.danger = 3; });
+  const state = C.readState(), me = state.participants[0];
+  assert.deepEqual(["str+athletics", "str+brawl"].map(pool => R.poolBonus(state, me, pool).parts.find(([label]) => label === "obstacle")[1]), [-1, -2]);
+  await C.mutate(s => { s.edge = "prey"; });
+  answers = [rollForm({ pool: "str+athletics" }), { action: "suffer" }]; rolls = [3];
+  await go("A");
+  assert.equal(thrown[0].exceptionalTarget, 3);
+  assert.equal(answers.length, 0);
+});
+
+test("Parkour •••• et ••••• : usages de la Volonté, seulement en Athlétisme", async () => {
+  await setup();
+  equip("A", { items: [merit("Parkour", 5)] });
+  const form = (pool, value) => { const f = rollForm({ pool }); f.form.elements.willpower.value = value; return f; };
+  await C.mutate(s => { s.danger = 3; s.participants[1].tireless = true; s.participants[1].speed = 200; });
+  answers = [form("str+athletics", "rote")]; rolls = [1];
+  await go("A");
+  assert.equal(thrown[0].roteAction, true);
+  await C.mutate(s => { s.participants[0].rolled = false; s.participants[0].successes = 0; });
+  answers = [form("str+athletics", "flow")]; rolls = [0];
+  await go("A");
+  assert.equal(get("A").successes, 3);
+  assert.equal(actors.get("A").system.willpower.value, 0);
+  await C.mutate(s => { s.participants[0].rolled = false; });
+  answers = [form("str+athletics", "dice")];
+  await go("A");
+  assert.match(warnings.at(-1), /Volonté/);
+});
+
+test("Célérité : 1 Vitae, Vitesse multipliée pour ce tour seulement", async () => {
+  await setup();
+  equip("B", { disciplines_common: { celerity: val(2) }, vitae: val(1) });
+  await C.mutate(s => { s.edge = "pursuer"; });
+  const key = "celerity";
+  assert.ok(W.powersOf(actors.get("B"), get("B"), stored).some(q => q.key === key));
+  assert.ok(!W.powersOf(actors.get("A"), get("A"), stored).length);
+  answers = [rollForm({ pool: "str+athletics", powers: [[key]] })]; rolls = [1];
+  await go("B");
+  assert.equal(actors.get("B").system.vitae.value, 0);
+  assert.deepEqual([R.speedOf(get("B")), get("A").target], [30, 8]);
+  await C.mutate(s => R.nextTurn(s));
+  assert.deepEqual([R.speedOf(get("B")), get("A").target], [10, 5]);
+  await C.mutate(s => { s.edge = "pursuer"; });
+  answers = [rollForm({ pool: "str+athletics", powers: [[key]] })];
+  await go("B");
+  assert.match(warnings.at(-1), /Vitae/);
+  assert.equal(get("B").rolled, false);
+});
+
+test("Loup-garou : Urhan court avec sa Vitesse, Poursuite inégalée puis doublement, territoire +2", async () => {
+  await setup();
+  const urhan = item("form", "Urhan", { effectsActive: true });
+  equip("B", { characterType: "werewolf", items: [urhan, item("facet", "Predator’s Unmatched Pursuit")], werewolf_renown: glory(3), essence: val(5) });
+  await C.mutate(s => { s.edge = "pursuer"; s.participants[1].sacred = true; });
+  const { mod } = stored.obstacle;
+  answers = [rollForm({ pool: "sta+athletics", powers: [["pursuit"]] })]; rolls = [1];
+  await go("B");
+  assert.equal(thrown[0].dicePool, 13 + 2 + mod);
+  await C.mutate(s => { R.nextTurn(s); s.edge = "pursuer"; });
+  answers = [rollForm({ pool: "sta+athletics", powers: [["pursuit-double"]] })]; rolls = [1];
+  await go("B");
+  assert.equal(thrown[1].dicePool, 26 + 2);
+  assert.equal(actors.get("B").system.essence.value, 3);
+  urhan.name = "Urshul";
+  const state = C.readState();
+  assert.equal(R.poolBonus(state, state.participants[1], "sta+athletics").bySpeed, false);
+});
+
+test("pouvoir contesté : l'adversaire résiste chez le MJ, l'effet dure et se voit sur la proie", async () => {
+  await setup({ edge: "pursuer" });
+  equip("A", { characterType: "vampire" });
+  equip("B", { characterType: "werewolf", items: [item("facet", "Fin de l’histoire")], werewolf_renown: glory(2), essence: val(6) });
+  answers = [rollForm({ pool: "str+athletics", powers: [["end-of-story", get("A").id]] })]; rolls = [2, 1, 2];  // pouvoir, course, résistance
+  await go("B");
+  assert.deepEqual(actors.get("A").asked, ["attributes_social.composure", "vampire_traits.bloodPotency"]);
+  assert.deepEqual([get("A").boosts.length, actors.get("B").system.essence.value], [0, 3]);
+  await C.mutate(s => { s.participants[1].rolled = false; });
+  answers = [rollForm({ pool: "str+athletics", powers: [["end-of-story", get("A").id]] })]; rolls = [3, 1, 2];
+  await go("B");
+  assert.equal(R.speedOf(get("A")), 8);
+  assert.ok(R.poolBonus(stored, get("A"), "str+athletics").parts.some(([label, n]) => label.startsWith("Fin") && n === -2));
+  await C.mutate(s => R.nextTurn(s));
+  assert.equal(get("A").boosts.length, 1);
+  // Aspect du chasseur d'un Cahalith : la proie ne dépense plus de Volonté.
+  actors.get("B").system.auspice = "Cahalith";
+  assert.equal(W.effectOf(actors.get("B"), "hunters-aspect", 1).noWill, true);
+});
+
+test("un joueur ne peut ni s'inventer un pouvoir ni viser n'importe qui", async () => {
+  await setup({ edge: "pursuer" });
+  equip("B", { characterType: "werewolf", items: [item("facet", "Supplice")], werewolf_renown: glory(3), essence: val(3) });
+  actors.get("B").testUserPermission = user => user === player;
+  const send = powers => C.onSocket({ type: "roll", id: get("B").id, turn: stored.turn, result: { pool: "str+athletics", successes: 1, powers } }, "p");
+  await send([{ key: "celerity", successes: 1 }, { key: "wrack", target: get("B").id, successes: 1 }, { key: "wrack", target: "x", successes: 1 }, null].filter(Boolean));
+  assert.deepEqual(stored.participants.map(p => p.boosts.length), [0, 0]);
+  await C.mutate(s => { s.participants[1].rolled = false; });
+  await send([{ key: "wrack", target: get("A").id, successes: 1 }]);
+  assert.deepEqual(stored.participants.map(p => p.boosts.length), [1, 0]);
+});
+
+test("Prendre l'avantage : premier tour acquis, et la Vitesse d'un adversaire surpris ne compte pas", async () => {
+  await setup({ pursuers: [["B", { speed: 30 }]] });
+  equip("A", { items: [merit("Prendre l’avantage", 2)] });
+  rolls = [0];
+  const startled = await C.rollStartled();
+  await C.mutate(s => { s.startled = startled; R.startChase(s); });
+  assert.deepEqual([stored.edge, get("A").target], ["prey", 5]);
+  await C.mutate(s => R.nextTurn(s));
+  assert.equal(get("A").target, 8);
+});
+
+test("travail d'équipe : les succès deviennent des dés, l'échec critique coûte quatre dés", async () => {
+  await setup({ preys: [["A"], ["C"]] });
+  answers = [rollForm({ pool: "str+athletics", help: get("A").id })]; rolls = [2];
+  await go("C");
+  assert.deepEqual([get("C").rolled, get("C").successes, get("A").boosts[0].dice], [true, 0, [[2, null]]]);
+  answers = [rollForm({ pool: "str+athletics" })]; rolls = [1];
+  await go("A");
+  assert.equal(thrown[1].dicePool, 6 + 2 + stored.obstacle.mod);
+  await C.mutate(s => R.nextTurn(s));
+  assert.equal(get("A").boosts.length, 0);
+  answers = [rollForm({ pool: "str+athletics", help: get("A").id })]; rolls = [-1];
+  await go("C");
+  assert.equal(get("A").boosts[0].dice[0][0], -4);
+});
+
+test("véhicules : malus de maniabilité, doublé si on le pousse, et tout échec devient critique", async () => {
+  await setup();
+  await C.mutate(s => { s.participants[0].vehicle = "compact"; s.obstacle.mod = 0; });
+  assert.equal(R.speedOf(get("A")), 90);
+  assert.deepEqual(R.poolBonus(stored, get("A"), "dex+drive").parts, [["véhicule", -2]]);
+  answers = [rollForm({ pool: "dex+drive", powers: [["overdrive"]] }), { action: "suffer" }]; rolls = [0];
+  await go("A");
+  assert.equal(thrown[0].dicePool, 6 - 4);
+  assert.equal(R.speedOf(get("A")), 135);
+  assert.ok(messages.some(m => /échec critique/.test(m)));
+});
+
+test("blessure à la jambe, temps écoulé et incident suivant", async () => {
+  await setup();
+  equip("A", { items: [item("tilt", "Jambe hors d’usage")] });
+  const state = C.readState();
+  assert.equal(R.speedOf(state.participants[0]), 5);
+  assert.ok(R.poolBonus(state, state.participants[0], "str+athletics").parts.some(([, n]) => n === -2));
+  assert.deepEqual([1, 2, 5].map(R.durationOf), ["30 s à 1 min", "1 à 2 min", "2 min 30 à 5 min"]);
+  await C.mutate(s => { Object.assign(s.participants[0], { status: "caught", successes: 3, off: 2 }); R.checkOver(s); });
+  assert.equal(stored.over, true);
+  await C.mutate(R.nextIncident);
+  assert.deepEqual([stored.started, stored.over, get("A").status, get("A").successes, get("A").off], [false, false, "run", 0, 0]);
 });

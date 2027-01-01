@@ -1,6 +1,7 @@
 import { ENVS, OBSTACLES } from "./obstacles.mjs";
-import { SIDES, canRoll, checkOver, drawObstacle, hasRolled, leadOf, newChase, nextTurn, parsePool, running, setObstacle, startChase } from "./rules.mjs";
-import { MODULE_ID, actorOf, addParticipants, contestEdge, damageText, mutate, readState, rollFor, sayObstacle } from "./chase.mjs";
+import { SIDES, canRoll, checkOver, drawObstacle, durationOf, hasRolled, leadOf, newChase, nextIncident, nextTurn, parsePool, running, setObstacle, speedOf, startChase } from "./rules.mjs";
+import { VEHICLES } from "./powers.mjs";
+import { MODULE_ID, actorOf, addParticipants, contestEdge, damageText, mutate, readState, rollFor, rollStartled, sayObstacle } from "./chase.mjs";
 import { createQuick, npcExpress, pickActors } from "./cast.mjs";
 
 const esc = text => foundry.utils.escapeHTML(String(text ?? ""));
@@ -17,11 +18,15 @@ function row(state, p, gm) {
   const tone = p.status === "caught" || lead < 0 ? "late" : p.status !== "run" || lead > 0 ? "ahead" : "even";
   const rollButton = state.started && p.status === "run" && mine
     ? `<button type="button" data-action="roll" ${canRoll(state, p) ? "" : "disabled"}><i class="fa-solid fa-dice-d10" inert></i> ${p.rolled ? "Jet fait" : canRoll(state, p) ? "Lancer" : state.over ? "Terminé" : "En attente"}</button>` : "";
+  const boosts = p.boosts.map(b => `${b.label}${b.condition ? ` (${b.condition})` : ""}${b.turns ? `, ${b.turns} tour${b.turns > 1 ? "s" : ""}` : ""}`);
+  const effects = gm || mine ? [...p.traits.map(t => t.label), ...boosts] : boosts;
   const settings = gm ? `<details ${openRows.has(p.id) ? "open" : ""}><summary>Réglages</summary><div class="cofd-chase-fields">
       <label>Succès<input type="number" name="successes" value="${p.successes}" min="0" step="1"></label>
-      <label>Vitesse<input type="number" name="speed" value="${p.speed ?? ""}" min="0" step="1" placeholder="${p.stats.speed}"></label>
+      <label>Vitesse<input type="number" name="speed" value="${p.speed ?? ""}" min="0" step="1" placeholder="${speedOf({ ...p, speed: null })}"></label>
+      <label>Véhicule<select name="vehicle">${option("", "À pied", p.vehicle)}${Object.entries(VEHICLES).map(([key, [label, speed, mod]]) => option(key, `${label} (Vitesse ${speed}, ${mod} dés)`, p.vehicle)).join("")}</select></label>
       <label>Terrain<select name="territory">${option(0, "Inconnu", p.territory)}${option(-1, "Connu (−1)", p.territory)}${option(-3, "Par cœur (−3)", p.territory)}</select></label>
       <label class="cofd-chase-check"><input type="checkbox" name="tireless" ${p.tireless ? "checked" : ""}> Infatigable</label>
+      ${actorOf(p)?.system.characterType === "werewolf" ? `<label class="cofd-chase-check" data-tooltip="Rite du Territoire de chasse : +2 à pied"><input type="checkbox" name="sacred" ${p.sacred ? "checked" : ""}> Territoire de la meute (+2)</label>` : ""}
       ${p.status === "run" ? "" : `<button type="button" data-action="revive">Remettre en course</button>`}
       <button type="button" data-action="remove"><i class="fa-solid fa-trash" inert></i> Retirer</button>
     </div></details>` : "";
@@ -31,6 +36,7 @@ function row(state, p, gm) {
       <header><strong>${esc(p.name)}</strong><span class="cofd-chase-chip ${tone}">${chip}</span></header>
       <div class="cofd-chase-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${p.target}" aria-valuenow="${Math.min(p.successes, p.target)}" aria-label="Progression de ${esc(p.name)}"
         ${gm ? `data-tooltip="${esc(p.detail)}"` : ""}><span class="${p.side}" style="width:${percent}%"></span><b>${p.successes} / ${p.target}</b></div>
+      ${effects.length ? `<small class="cofd-chase-effects">${esc(effects.join(" · "))}</small>` : ""}
       ${settings}
     </div>${rollButton}
   </article>`;
@@ -74,6 +80,7 @@ class ChaseTracker extends foundry.applications.api.ApplicationV2 {
       contest: () => contestEdge(),
       start: () => start(),
       next: () => mutate(state => { nextTurn(state); drawObstacle(state); }),
+      incident: () => mutate(nextIncident),
       reset: () => reset()
     }
   };
@@ -92,8 +99,8 @@ class ChaseTracker extends foundry.applications.api.ApplicationV2 {
       </section>`;
     };
     const leads = running(state, "prey").map(p => leadOf(state, p)).filter(lead => lead !== null), worst = Math.min(...leads);
-    const headline = !state.started ? "Préparation" : state.over ? "Poursuite terminée"
-      : `Tour ${state.turn} · ${worst > 0 ? `la proie garde ${plural(worst)} d’avance` : worst < 0 ? `la proie a ${plural(-worst)} de retard` : "les deux camps sont à égalité"}`;
+    const headline = !state.started ? "Préparation" : state.over ? `Poursuite terminée en ${durationOf(state.turn)}`
+      : `Tour ${state.turn} (${durationOf(state.turn)}) · ${worst > 0 ? `la proie garde ${plural(worst)} d’avance` : worst < 0 ? `la proie a ${plural(-worst)} de retard` : "les deux camps sont à égalité"}`;
     const allRolled = running(state).every(p => p.rolled);
     const controls = gm ? `<div class="cofd-chase-tools">
         <label>Avance de départ<select name="headStart">${option(0, "Aucune", state.headStart)}${option(1, "1 tour", state.headStart)}${option(2, "2 tours ou plus", state.headStart)}</select></label>
@@ -101,6 +108,7 @@ class ChaseTracker extends foundry.applications.api.ApplicationV2 {
         ${state.started ? `<button type="button" data-action="contest" ${locked}>Tirer l’Avantage aux dés</button>
           <button type="button" class="${allRolled ? "cofd-chase-primary" : ""}" data-action="next" ${state.over ? "disabled" : ""}>Tour suivant</button>`
     : `<button type="button" class="cofd-chase-primary" data-action="start">Lancer la poursuite</button>`}
+        ${state.over ? `<button type="button" class="cofd-chase-primary" data-action="incident" data-tooltip="La course continue ailleurs : mêmes coureurs, compteurs à zéro">Incident suivant</button>` : ""}
         <button type="button" data-action="reset">Nouvelle poursuite</button>
       </div>` : "";
     return `<h1 class="cofd-chase-headline" aria-live="polite">${headline}</h1>${controls}
@@ -140,6 +148,8 @@ async function onChange({ target }) {
     if (name === "speed") p.speed = value === "" ? null : count;
     if (name === "territory") p.territory = Number(value);
     if (name === "tireless") p.tireless = target.checked;
+    if (name === "sacred") p.sacred = target.checked;
+    if (name === "vehicle") p.vehicle = Object.hasOwn(VEHICLES, value) ? value : "";
   });
   if (name === "env") return mutate(state => { state.envs = Object.keys(ENVS).filter(key => (key === value ? target.checked : state.envs.includes(key))); });
   if (name === "obstacle" && value) return mutate(state => { if (!hasRolled(state)) setObstacle(state, value); });
@@ -160,7 +170,8 @@ async function onDrop(event) {
 async function start() {
   const state = readState();
   if (!running(state, "prey").length || !running(state, "pursuer").length) return ui.notifications.warn("Il faut au moins une proie et un poursuivant.");
-  await mutate(current => { startChase(current); if (!current.obstacle) drawObstacle(current); });
+  const startled = await rollStartled();
+  await mutate(current => { current.startled = startled; startChase(current); if (!current.obstacle) drawObstacle(current); });
 }
 
 async function reset() {
