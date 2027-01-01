@@ -2,7 +2,7 @@
   "id": "cofd-poursuite",
   "title": "CofD 2e — Poursuite",
   "description": "Mène une poursuite : avance et retard de chaque camp, Avantage, jets des deux côtés et générateur d’obstacles.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "compatibility": { "minimum": "14", "verified": "14", "maximum": "14" },
   "relationships": { "systems": [{ "id": "mta", "type": "system" }] },
   "socket": true,
@@ -10,5 +10,5 @@
   "styles": ["poursuite.css"],
   "url": "https://github.com/SlymZCore/cofd-poursuite",
   "manifest": "https://github.com/SlymZCore/cofd-poursuite/releases/latest/download/module.json",
-  "download": "https://github.com/SlymZCore/cofd-poursuite/releases/download/v1.0.0/cofd-poursuite.zip"
+  "download": "https://github.com/SlymZCore/cofd-poursuite/releases/download/v1.1.0/cofd-poursuite.zip"
 }

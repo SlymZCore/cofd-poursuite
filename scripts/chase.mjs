@@ -66,7 +66,7 @@ async function throwDice(actor, dicePool, flavor, tenAgain = true) {
 
 /* ---------- Jet d'un participant ---------- */
 
-const wait = (title, content, buttons, render) => foundry.applications.api.DialogV2.wait({
+export const wait = (title, content, buttons, render) => foundry.applications.api.DialogV2.wait({
   window: { title }, position: { width: 480 }, content, buttons, render, rejectClose: false
 });
 const options = entries => entries.map(([value, label]) => `<option value="${value}">${label}</option>`).join("");

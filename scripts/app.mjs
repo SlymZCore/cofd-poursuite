@@ -1,6 +1,7 @@
 import { ENVS, OBSTACLES } from "./obstacles.mjs";
 import { SIDES, canRoll, checkOver, drawObstacle, hasRolled, leadOf, newChase, nextTurn, parsePool, running, setObstacle, startChase } from "./rules.mjs";
 import { MODULE_ID, actorOf, addParticipants, contestEdge, damageText, mutate, readState, rollFor, sayObstacle } from "./chase.mjs";
+import { createQuick, npcExpress, pickActors } from "./cast.mjs";
 
 const esc = text => foundry.utils.escapeHTML(String(text ?? ""));
 const option = (value, label, selected) => `<option value="${esc(value)}" ${String(value) === String(selected) ? "selected" : ""}>${esc(label)}</option>`;
@@ -63,7 +64,8 @@ class ChaseTracker extends foundry.applications.api.ApplicationV2 {
     position: { width: 820, height: 640 },
     actions: {
       roll: (_event, target) => rollFor(idOf(target)),
-      add: (_event, target) => addSelected(target.dataset.side),
+      pick: (_event, target) => pickActors(target.dataset.side),
+      npc: (_event, target) => createQuick(target.dataset.side),
       remove: (_event, target) => mutate(state => { state.participants = state.participants.filter(p => p.id !== idOf(target)); checkOver(state); }),
       revive: (_event, target) => change(idOf(target), p => { p.status = "run"; }),
       draw: () => mutate(state => hasRolled(state) ? null : drawObstacle(state) ?? ui.notifications.warn("Cochez au moins un décor.")),
@@ -84,8 +86,9 @@ class ChaseTracker extends foundry.applications.api.ApplicationV2 {
       return `<section class="cofd-chase-side" data-side="${side}">
         <header><h2>${SIDES[side]}s</h2>${state.started && edge ? `<span class="cofd-chase-edge">A l’Avantage</span>` : ""}
           ${gm && state.started && !edge ? `<button type="button" data-action="edge" data-side="${side}" ${locked}>Donner l’Avantage</button>` : ""}</header>
-        ${list.map(p => row(state, p, gm)).join("") || `<p class="cofd-chase-empty">${gm ? "Glissez un acteur ici, ou ajoutez les tokens sélectionnés." : "Personne."}</p>`}
-        ${gm ? `<button type="button" data-action="add" data-side="${side}"><i class="fa-solid fa-plus" inert></i> Ajouter les tokens sélectionnés</button>` : ""}
+        ${list.map(p => row(state, p, gm)).join("") || `<p class="cofd-chase-empty">${gm ? "Choisissez des personnages, ou glissez un acteur ici." : "Personne."}</p>`}
+        ${gm ? `<div class="cofd-chase-tools"><button type="button" data-action="pick" data-side="${side}"><i class="fa-solid fa-users" inert></i> Choisir des personnages</button>
+          ${npcExpress() ? `<button type="button" data-action="npc" data-side="${side}"><i class="fa-solid fa-bolt" inert></i> PNJ rapide</button>` : ""}</div>` : ""}
       </section>`;
     };
     const leads = running(state, "prey").map(p => leadOf(state, p)).filter(lead => lead !== null), worst = Math.min(...leads);
@@ -152,12 +155,6 @@ async function onDrop(event) {
   if (!actor) return;
   if (actor.pack) return ui.notifications.warn("Importez d’abord cet acteur dans le monde.");
   await addParticipants(side, [{ actor }]);
-}
-
-function addSelected(side) {
-  const tokens = canvas.tokens?.controlled.filter(token => token.actor) ?? [];
-  if (!tokens.length) return ui.notifications.warn("Sélectionnez au moins un token.");
-  return addParticipants(side, tokens.map(({ actor, document }) => ({ actor, name: document.name, img: document.texture.src })));
 }
 
 async function start() {

@@ -193,3 +193,41 @@ test("tous les types d'acteurs du système ont une réserve", () => {
   for (const type of ["character", "simple_antagonist", "ephemeral", "brief_nightmare"]) assert.ok(C.dicePoolOf(make(type), "dex+athletics", 1) > 0);
   assert.deepEqual(traits, [["attributes_physical.dexterity", "skills_physical.athletics"], ["attributes_physical.dexterity"], ["eph_physical.power", "eph_social.finesse"]]);
 });
+
+/* ---------- Choix des participants ---------- */
+const { candidates, createQuick, npcExpress, pickActors } = await import("../scripts/cast.mjs");
+
+test("liste : joueurs d'abord, sans ceux qui courent déjà", async () => {
+  await setup();
+  game.actors = [["Zoé", true], ["Émile", false], ["A", true], ["Bob", false], ["Ana", true]].map(([name, hasPlayerOwner]) => Object.assign(actor(name), { hasPlayerOwner }));
+  assert.deepEqual(candidates(stored).map(a => a.name), ["Ana", "Zoé", "Bob", "Émile"]);
+  answers = [{ action: "add", form: { querySelectorAll: () => [{ value: "Zoé" }, { value: "Bob" }] } }, null];
+  await pickActors("prey");
+  assert.deepEqual(stored.participants.map(p => [p.name, p.side]), [["A", "prey"], ["B", "pursuer"], ["Zoé", "prey"], ["Bob", "prey"]]);
+  await pickActors("prey");
+  assert.equal(stored.participants.length, 4);
+});
+
+test("PNJ rapide : options transmises, et les fiches créées courent même si la suivante échoue", async () => {
+  await setup();
+  game.modules = new Map();
+  assert.equal(npcExpress(), null);
+  const asked = [], errors = [];
+  ui.notifications.error = m => errors.push(m);
+  const api = { powerOptionsFor: () => ({ extra: "Figurant" }), archetypesFor: () => ({ thug: { label: "Brute" }, cop: { label: "Agent" } }),
+    createNPC: async options => { asked.push(options); if (asked.length === 3) throw new Error("panne"); return actor(`N${asked.length}`); } };
+  game.modules.set("cofd-npc-express", { active: true, api });
+  const form = (archetype, name, count) => ({ action: "create", form: { elements: { nature: { value: "mortal" }, tier: { value: "extra" }, archetype: { value: archetype }, name: { value: name }, count: { valueAsNumber: count } } } });
+  const log = console.error;
+  console.error = () => {};
+  answers = [form("thug", " Vigile ", 3)];
+  await createQuick("pursuer");
+  console.error = log;
+  assert.deepEqual(asked.map(o => [o.nature, o.tier, o.archetype, o.name]), [1, 2, 3].map(i => ["mortal", "extra", "thug", `Vigile ${i}`]));
+  assert.deepEqual(stored.participants.filter(p => p.side === "pursuer").map(p => p.name), ["B", "N1", "N2"]);
+  assert.equal(errors.length, 1);
+  asked.length = 0; answers = [form("", "", 1)];
+  await createQuick("prey");
+  assert.ok(["thug", "cop"].includes(asked[0].archetype));
+  assert.equal(asked[0].name, "");
+});

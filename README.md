@@ -13,7 +13,7 @@ https://github.com/SlymZCore/cofd-poursuite/releases/latest/download/module.json
 ## Mener une poursuite
 
 1. Outils de tokens → **Poursuite** (icône du coureur).
-2. Glissez les acteurs dans **Proies** ou **Poursuivants**, ou ajoutez les tokens sélectionnés.
+2. Dans **Proies** et **Poursuivants**, **Choisir des personnages** ouvre la liste des acteurs du monde, avec une recherche. Vous pouvez aussi y glisser un acteur. Avec **PNJ Express**, **PNJ rapide** crée d’un à six PNJ et les ajoute.
 3. Réglez l’avance de départ, le danger du lieu et, pour chacun, la connaissance du terrain. Pour un véhicule, saisissez sa Vitesse.
 4. **Lancer la poursuite** ouvre la fenêtre chez les joueurs et tire un premier obstacle.
 
